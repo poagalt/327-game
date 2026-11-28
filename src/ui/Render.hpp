@@ -5,6 +5,12 @@
 // Draws the dungeon. fog != 0 honors the player's remembered/lit cells (normal
 // play); fog == 0 reveals the whole map (the 'f' cheat and teleport targeting).
 void drawDungeon(const Dungeon& dungeon, int fog);
+// b826/b840: is this body hidden from the player's EYES whatever the light says -- invisible (the
+// phased-out boss, a mid-dash hop, the buried Seam Haunt) or a Meta Knight held off-stage? The map
+// draw's own test, shared with the target picker ('l' inspect, 'r' aim) and the chime blip's
+// "a foe is in sight" scan, so a body the map does not draw cannot be found any other way.
+// (The debug whole-map light reveals everything, as on the map.)
+bool entityHidden(const Dungeon& d, const Monster* ent);
 
 // Persistent status line. setMessage stores a message AND prints it at MESSAGE_ROW;
 // drawDungeon re-renders the stored message after its erase() so it stays on screen

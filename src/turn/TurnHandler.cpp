@@ -3077,7 +3077,8 @@ void runGame(Dungeon &d)
                     // b324: the One Ring's veil -- a monster that hasn't PINNED the veiled
                     // player (knowsVeiled) can't swing at what it cannot place; bumping the
                     // occupied cell is just brushing past a cold patch of air.
-                    && (d.player->ringVeil == 0 || ((Monster *)toDo.entity)->knowsVeiled))
+                    // b838: Mewtwo places the veiled player as surely as a pin does.
+                    && (d.player->ringVeil == 0 || monsterPlacesVeiled(*(Monster *)toDo.entity)))
                 { // monster attacking player
                     Monster *attacker = (Monster *)toDo.entity;
                     monFightAction = true; // swinging at the player prices as a fight action
@@ -4387,7 +4388,7 @@ void runGame(Dungeon &d)
                             // (Batch 160: Meta Knight's passive parry retired -- it made him play
                             // like a second daisho. His threat now lives in the Mach Tornado and the
                             // Dimensional Cape, both up in the guardian-special block above.)
-                            if (rollMonsterDodge(defender, *d.player))
+                            if (rollMonsterDodge(defender, d))
                             {
                                 playSound(SFX_DODGE);
                                 sameTurnGate(); // hold a prior same-turn dialogue until the player acks it
@@ -4501,7 +4502,7 @@ void runGame(Dungeon &d)
                                     if (swung.has(flanker))
                                         continue; // already cut this swing, wherever it now stands
                                     swung.add(flanker);
-                                    if (guardianAirborne(*flanker) || rollMonsterDodge(flanker, *d.player))
+                                    if (guardianAirborne(*flanker) || rollMonsterDodge(flanker, d))
                                         continue; // slipped the follow-through (quietly -- it was a bonus)
                                     int sd = calculateDamageToMonster(*d.player, false) * SWEEP_DMG_PCT / 100;
                                     sd = applyPlayerAttackMods(&d, flanker, max(sd, 1));
@@ -4595,7 +4596,7 @@ void runGame(Dungeon &d)
                                     {
                                         dodged++; // the thrust passes beneath the airborne gargoyle
                                     }
-                                    else if (rollMonsterDodge(defender, *d.player))
+                                    else if (rollMonsterDodge(defender, d))
                                     {
                                         dodged++; // this foe ducks the thrust as it passes
                                     }
@@ -5735,6 +5736,10 @@ void runGame(Dungeon &d)
                         if (dist > TORCH_BURN_FAR_DIST)
                             continue;
                         if (!clearLineOfSight(d, d.player->row, d.player->col, tm.row, tm.col))
+                            continue;
+                        // b839: the beam printed "[beam: Gary -N]" for HP his phase's end gives
+                        // back. A passive tick, so it passes an untouchable body silently.
+                        if (championGlances(&d, &tm, 0, "the Wicked beam", false))
                             continue;
                         int burn = dist <= TORCH_BURN_NEAR_DIST ? TORCH_BURN_NEAR_DMG
                                  : dist <= TORCH_BURN_MID_DIST  ? TORCH_BURN_MID_DMG

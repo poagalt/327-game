@@ -52,6 +52,18 @@ bool wraithThrallEngaged(const Dungeon& d);
 // b676 (owner round-56 #3): true for the one club the reaper's shroud cannot blind -- the
 // Witch-King of Angmar and, while he stands, every mind he has bent. Read by the awareness
 // gate, the movement gate, and the shroud's own grant (which spares them the blanket unaware).
+// b838: Mewtwo belongs to it too (monsterSeesInvisible).
 bool monsterPiercesShroud(const Monster& m, const Dungeon& d);
+
+// b838 (owner round-81 #5): Mewtwo sees through EVERY invisibility the player can wear -- Majora's
+// Mask, the reaper's shroud, the One Ring's veil and its deep layer. One predicate, asked by each
+// invisibility's own gate (the mask/shroud piercer lists, the veil's awareness/movement/attack
+// gates, the deep veil's wipe). NOT a smoke bomb (a blind, not invisibility) or flight (the flier
+// is out of reach, not unseen).
+bool monsterSeesInvisible(const Monster& m);
+// b324/b838: can this monster PLACE the veiled player -- the b324 pin (knowsVeiled, earned by the
+// player's own strike), or a mind that sees through the veil? What the veil's movement, melee and
+// archer gates ask.
+bool monsterPlacesVeiled(const Monster& m);
 
 #endif

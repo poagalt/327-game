@@ -2591,6 +2591,7 @@
 // Batch 179 (owner spec): OPPORTUNIST monsters hang this many tiles out of reach, watching,
 // and only commit when the player is engaged with another monster, bloodied below half, or
 // has wounded them. Cornered (no step opens the gap), they turn and fight.
+// b837: the DULL lurker's ring only -- an INTELLIGENT one hangs at playerMeleeReach + 1.
 #define OPP_LURK_DIST 3
 
 // --- item-spawn rarity decay --------------------------------------------------------

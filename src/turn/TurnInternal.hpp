@@ -189,7 +189,9 @@ void coTrackDamage(Dungeon *d, int damage);
 // the tablecloth's one-blow swallow line.
 int expectedMeleeDamage(const PC *pc);
 Cell teleport(const Dungeon &d);
-bool rollMonsterDodge(Monster *m, const PC &pc, int extraDodge = 0, bool meleeSwing = true, bool ranged = false);
+// b835: takes the DUNGEON, not the PC -- its sneak rule asks whether the body pierces the reaper's
+// shroud (monsterPiercesShroud), and a Witch-King thrall is only a piercer while he stands.
+bool rollMonsterDodge(Monster *m, const Dungeon &d, int extraDodge = 0, bool meleeSwing = true, bool ranged = false);
 // b621 (owner round-50 #2): THE stagger. A staggered foe's next `turns` actions run at HALF
 // PACE (Monster::slowTurns). It is never a lost action -- that is a stun (frozen /
 // chargeStunned). `source` names the effect in the debug log.
@@ -254,7 +256,8 @@ int applyMaskSneak(Dungeon *d, Monster *target, int dmg);
 // b811: would a blow on this body right now be a sneakstrike? (mask/flight on an unaware foe,
 // the reaper's shroud, or a forced opener) -- the shared question behind the no-slip rule and
 // the damage bonus. Ask it BEFORE the blow resolves: applyMaskSneak consumes what it reads.
-bool playerSneakOn(const PC &pc, const Monster *m);
+// b835: the shroud's road is closed on a body that sees through it (monsterPiercesShroud).
+bool playerSneakOn(const Dungeon &d, const Monster *m);
 void announceSneakStrike();
 // b528: Master Kohga's ranged sneakstrike callout (weapon-aware). True if it fired (a Kohga ranged
 // sneak), consuming the flags so a following announceSneakStrike no-ops; false to fall back to it.
@@ -422,6 +425,10 @@ bool sturmOnFloor(const Dungeon &d); // b725: the plain "is the meteor-caller al
 // checks pc->HP). garyUntouchable = the champion phase's blanket immunity.
 bool pokemonStands(const Dungeon &d, int kind);
 bool garyUntouchable(const Monster &m);
+// b839: THE untouchable question for every damage road -- Gary's champion phase or Leo off his
+// stage. True = the body takes nothing (the caller skips its damage). `tell` = speak the callout
+// (once per player action); a passive per-action tick passes false and skips him silently.
+bool championGlances(Dungeon *d, Monster *m, int dmg, const char *what, bool tell);
 void blastoiseSmash(Dungeon *d, Monster *mon);
 void blastoiseAttack(Dungeon *d, Monster *mon);
 int mewtwoAct(Dungeon *d, Monster *mon, int playerTurn);

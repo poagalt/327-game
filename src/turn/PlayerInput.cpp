@@ -364,7 +364,7 @@ static void boltOverpenetrate(Dungeon *d, Monster *through, int dealt, int pct, 
         else if (second->traits & REFLEX)
             dodged = generateValue(0, 99) < REFLEX_ARROW_DODGE_PCT;
         else
-            dodged = rollMonsterDodge(second, *pc, 0, false);
+            dodged = rollMonsterDodge(second, *d, 0, false);
         if (dodged)
         {
             if (second->traits & REFLEX)
@@ -646,7 +646,7 @@ static void pixiFireSideVolley(Dungeon *d, Monster *side[2], int mult, int shotT
         }
         else
         {
-            dodged = rollMonsterDodge(m, *pc, pc->flying > 0 ? LEVITATION_ACCURACY_DROP : 0,
+            dodged = rollMonsterDodge(m, *d, pc->flying > 0 ? LEVITATION_ACCURACY_DROP : 0,
                                       false, true);
         }
         if (dodged)
@@ -885,7 +885,7 @@ static bool reachThrust(Dungeon *d)
             if (!defender->dead && !defender->friendly && !thrust.has(defender))
             {
                 thrust.add(defender);
-                if (rollMonsterDodge(defender, *pc))
+                if (rollMonsterDodge(defender, *d))
                     dodgedCt++;
                 else
                 {
@@ -1335,7 +1335,7 @@ static bool capStrike(Dungeon *d, Monster *m, bool commit, CapShot *s, StrikeLed
     // rollMonsterDodge's no-slip rule, and its flat damage bypassed applyMaskSneak's bonus and
     // callout -- so the one artifact whose whole trick is throwing from cover was the one attack
     // that got nothing for it. Asked BEFORE the dodge, because applyMaskSneak consumes the shroud.
-    bool sneak = commit && playerSneakOn(*d->player, m);
+    bool sneak = commit && playerSneakOn(*d, m);
     bool dodged = false;
     if (commit)
     { // b357: rolled per PASS -- a body that ducked an earlier pass rolls anew here
@@ -1355,9 +1355,20 @@ static bool capStrike(Dungeon *d, Monster *m, bool commit, CapShot *s, StrikeLed
     if (commit && !dodged)
     {
         dmg = StatRange(CAP_THROW_DMG_LO, CAP_THROW_DMG_SPREAD).roll();
-        int sn = applyMaskSneak(d, m, dmg);
-        if (sn < 0) { parried = true; dmg = 0; }
-        else        { dmg = sn; }
+        // b839: the disc rolls its own flat damage and never passes applyPlayerAttackMods, so it
+        // cracked an untouchable Champion like anything else. It rings off him now -- the callout
+        // speaks for it, so it takes the parried road (no wound, no damage line in the tally).
+        if (championGlances(d, m, dmg, "Cap's thrown shield", true))
+        {
+            parried = true;
+            dmg = 0;
+        }
+        else
+        {
+            int sn = applyMaskSneak(d, m, dmg);
+            if (sn < 0) { parried = true; dmg = 0; }
+            else        { dmg = sn; }
+        }
     }
     if (!dodged) { struck->add(m); } // parried or not, the disc rings off a braced body
     if (s->hitN < CAP_HIT_MAX) { s->hit[s->hitN++] = m; }
@@ -1822,7 +1833,7 @@ static bool glaiveThrow(Dungeon *d)
                             ? false // b376: the counter's answer cannot be slipped
                             : (cur->traits & REFLEX)
                                   ? generateValue(0, 99) < REFLEX_ARROW_DODGE_PCT
-                                  : rollMonsterDodge(cur, *pc, 0, false, true);
+                                  : rollMonsterDodge(cur, *d, 0, false, true);
         // b252 (owner: "damage sound effects aren't playing, but kill ones are"): every body
         // sounds ON ITS BEAT -- hit thunk, kill thud, or dodge whiff. Only kills spoke during
         // the flight before; non-kill hits waited for one blanket SFX_HIT after the whole
@@ -2065,7 +2076,7 @@ static bool glaiveRecall(Dungeon *d)
                             ? false // b376: the counter's answer cannot be slipped
                             : (cur->traits & REFLEX)
                                   ? generateValue(0, 99) < REFLEX_ARROW_DODGE_PCT
-                                  : rollMonsterDodge(cur, *pc, 0, false, true);
+                                  : rollMonsterDodge(cur, *d, 0, false, true);
         if (!dodgedIt)
         {
             int gdmg = applyPlayerAttackMods(d, cur, calculateDamageToMonster(*pc, true), 0, true);
@@ -2216,7 +2227,7 @@ static bool sonicDash(Dungeon *d)
         debugLogEvent("SONIC dash whiffed (%d%%) -- player stunned 1", SONIC_DASH_WHIFF_PCT);
         return true;
     }
-    if (rollMonsterDodge(mark, *pc))
+    if (rollMonsterDodge(mark, *d))
     {
         playSound(SFX_DODGE);
         sameTurnGate();
@@ -4505,7 +4516,7 @@ Cell takePlayerInput(PC *pc, Dungeon *d, PriorityQueue *queue)
             else if (snapShot)
                 arrowDodged = false; // the recurve's point-blank release outpaces ordinary dodges
             else
-                arrowDodged = rollMonsterDodge(toAttack, *d->player,
+                arrowDodged = rollMonsterDodge(toAttack, *d,
                                                d->player->flying > 0 ? LEVITATION_ACCURACY_DROP : 0,
                                                false,  // a shot never gets the obsidian edge's bite
                                                true);  // ...and aims with the DRAW arm's accuracy (b61)
@@ -4999,7 +5010,7 @@ Cell takePlayerInput(PC *pc, Dungeon *d, PriorityQueue *queue)
                             if (m->friendly) continue; // never the partner (batch 107)
                             present++;
                             swept.add(m);
-                            if (guardianAirborne(*m) || rollMonsterDodge(m, *pc)) { dodged++; continue; }
+                            if (guardianAirborne(*m) || rollMonsterDodge(m, *d)) { dodged++; continue; }
                             // b598 (owner round-47 #6): only the tile straight ahead is the PRIMARY
                             // target; the flanking tiles of the arc are caught by the follow-through
                             // and take SWEEP_DMG_PCT% -- same rule as the bump-attack's flankers.
@@ -5080,7 +5091,7 @@ Cell takePlayerInput(PC *pc, Dungeon *d, PriorityQueue *queue)
                         return init_cell(pc->row, pc->col, '@', 0, pc);
                     }
                     g_playerActionTimePct = OBSIDIAN_SMASH_TIME_PCT;
-                    if (rollMonsterDodge(m, *pc))
+                    if (rollMonsterDodge(m, *d))
                     {
                         playSound(SFX_DODGE);
                         setMessage("%s slips your ponderous smash!", cleanName(m->name).c_str());
@@ -5687,7 +5698,7 @@ Cell takePlayerInput(PC *pc, Dungeon *d, PriorityQueue *queue)
             g_playerActionKind = ACT_OFFHAND; // an off-hand flick: priced off off-hand speed (b95)
             if (timePct != 100)
                 g_playerActionTimePct = timePct; // quick work, hit OR miss
-            if (rollMonsterDodge(mark, *pc))
+            if (rollMonsterDodge(mark, *d))
             {
                 g_forceSneakBlow = false; // a telepath read it -- don't leak the package
                 playSound(SFX_DODGE);
@@ -6406,7 +6417,7 @@ Cell takePlayerInput(PC *pc, Dungeon *d, PriorityQueue *queue)
                 pc->daishoKatanaNext = !katana; // the tempo flips for the next strike
                 const char *blade = katana ? "Kanesada" : "Kunihiro";
                 g_playerActionTimePct = katana ? DAISHO_KATANA_TIME_PCT : DAISHO_WAKI_TIME_PCT;
-                if (!guardianAirborne(*m) && rollMonsterDodge(m, *pc))
+                if (!guardianAirborne(*m) && rollMonsterDodge(m, *d))
                 {
                     playSound(SFX_DODGE);
                     drawDungeon(*d, 1);
@@ -6634,7 +6645,7 @@ void overwatchTryFire(Dungeon *d, Monster *mover)
     }
     else
     {
-        dodged = rollMonsterDodge(mover, *pc, 0, false, true);
+        dodged = rollMonsterDodge(mover, *d, 0, false, true);
     }
     if (dodged)
     {

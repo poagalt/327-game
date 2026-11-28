@@ -248,7 +248,20 @@ static bool monsterPiercesMask(const Monster& m) {
     return m.isShade || m.artifactKind == AK_ARCHIVES
         || m.artifactKind == AK_INFINITY || m.artifactKind == AK_STURM
         || m.artifactKind == AK_TORCH
-        || monsterIsBloon(m);
+        || monsterIsBloon(m)
+        || monsterSeesInvisible(m); // b838: Mewtwo
+}
+
+// b838 (owner round-81 #5: "mewtwo should be able to see through any kind of invisibility"). A
+// genetically engineered psychic regards you the way you regard an insect -- a painted face, a
+// fold of ethereal cloth and a step into the wraith-world are all the same to that mind. Live and
+// hostile only (a dead body sees nothing; a friendly one has nothing to see through).
+bool monsterSeesInvisible(const Monster& m) {
+    return m.artifactKind == AK_MEWTWO && !m.dead && !m.friendly;
+}
+
+bool monsterPlacesVeiled(const Monster& m) {
+    return m.knowsVeiled || monsterSeesInvisible(m);
 }
 
 // b676 (owner round-56 #3): the club the REAPER'S SHROUD cannot blind. The Witch-King of Angmar
@@ -262,6 +275,7 @@ static bool monsterPiercesMask(const Monster& m) {
 bool monsterPiercesShroud(const Monster& m, const Dungeon& d) {
     if(m.dead || m.friendly) { return false; }
     if(m.artifactKind == AK_ONE_RING) { return true; }
+    if(monsterSeesInvisible(m)) { return true; } // b838: no Nazgul, but the cloth hides nothing from Mewtwo
     if(m.preBentSpeed <= 0) { return false; }
     for(int i = 0; i < d.numMons; i++) {
         if(!d.monsters[i].dead && d.monsters[i].artifactKind == AK_ONE_RING) { return true; }
@@ -341,7 +355,9 @@ void updateMonsterAwareness(Monster& m, Dungeon& d) {
     // calculateNextCell's veil branch: a drift, never a lock). A monster the player's own
     // attack has pinned (knowsVeiled, set in maskAttackReveal/applyPlayerAttackMods) hunts
     // for real. Ahead of the smoke block: Sauron's magic outranks a smoke bomb.
-    if(d.player->ringVeil) {
+    // b838: Mewtwo never enters -- the veil and its deep layer both hide nothing from him, so he
+    // falls through to the ordinary read below (a smoke bomb still blinds him: that is no veil).
+    if(d.player->ringVeil && !monsterSeesInvisible(m)) {
         // b684: the DEEP veil -- a kill taken under the Ring while wearing a reaper's shroud.
         // Above the knowsVeiled pin, because "nothing can even sense you now" has to outrank the
         // one thing that normally survives the Ring: a watcher who saw where the blow came from.
@@ -371,6 +387,19 @@ void updateMonsterAwareness(Monster& m, Dungeon& d) {
     // b676: nothing EXCEPT the Witch-King and the minds he holds -- see monsterPiercesShroud.
     if(d.player->reaperTurns > 0 && !monsterPiercesShroud(m, d)) {
         m.aware = false; m.sawMaskedPlayer = false; m.maskStare = 0; return;
+    }
+    // b838: Mewtwo's tell, b356's rule for the whole of his gift -- the one mind every kind of
+    // invisibility fails against says so ONCE, the first time he is in the player's sight while
+    // they are hidden (mask, shroud, or veil). It waits for his introduction (the "You sense:"
+    // banner latches guardHintShown) so it is never the line that names him, and it takes the
+    // perceptTold latch, so the generic mask line below never doubles it.
+    if(monsterSeesInvisible(m) && !m.perceptTold && m.guardHintShown
+       && (playerMaskInvisible(*d.player) || d.player->reaperTurns > 0 || d.player->ringVeil)
+       && d.player->visible[m.row][m.col].hardness == LIT_HARDNESS) {
+        m.perceptTold = true;
+        setMessageColor(COLOR_RED, "%s looks straight at you -- nothing you wear hides you from that mind.",
+                        cleanName(m.name).c_str());
+        debugLogEvent("SEER %s sees through the player's invisibility", cleanName(m.name).c_str());
     }
     // b356 (owner): a mask-piercer announces itself the first time a MASKED player has it
     // in sight -- the mask's whole plan needs its exceptions named on sight, not on the
@@ -1079,7 +1108,8 @@ static Cell nextCellUnfiltered(const Monster& m, const Dungeon& d) {
     // which reads as a drift toward the feeling -- but inside ONE_RING_SENSE_RADIUS the
     // wrongness is EVERYWHERE and the trail dissolves: they mill, and (blind) must never
     // blunder onto the player's cell ("no wander attack", same rule as the mask's).
-    if(d.player->ringVeil && !m.knowsVeiled) {
+    // b838: nor does a mind that sees through the veil (monsterPlacesVeiled).
+    if(d.player->ringVeil && !monsterPlacesVeiled(m)) {
         int cheb = max(abs(m.row - d.player->row), abs(m.col - d.player->col));
         if(!m.aware || cheb <= ONE_RING_SENSE_RADIUS) {
             Cell next = (m.traits & INTELLIGENCE) ? wanderNextCell(m, d)
@@ -1270,9 +1300,19 @@ static Cell nextCellUnfiltered(const Monster& m, const Dungeon& d) {
         bool committed = engaged
                       || d.player->HP * 2 < d.player->maxHP
                       || (m.spawnHP > 0 && m.HP < m.spawnHP);
+        // b837 (owner round-81 #4: "lurking enemies (intelligent ones, at least) should be aware
+        // of the player's attack range -- right now if the player has a halberd they can just
+        // repeatedly use the ranged attack and kill it without it ever attacking back. Lurking
+        // enemies should stay exactly one tile further than the player's max melee range"). The
+        // ring was a flat OPP_LURK_DIST 3, and b820's halberd thrust reaches exactly 3: the lurker
+        // stood in the one spot the haft could reach and posed. A THINKING lurker now reads the
+        // weapon (playerMeleeReach -- the thrust, the Soulsword's wave, the gauntlets' extra row,
+        // the same number Meta Knight's bullet hell keeps clear of) and hangs one tile past it.
+        // A dull one keeps the old flat ring: it has no idea what a halberd is.
+        int lurkDist = (m.traits & INTELLIGENCE) ? playerMeleeReach(d.player) + 1 : OPP_LURK_DIST;
         if(!committed) {
             int cur = max(abs(m.row - d.player->row), abs(m.col - d.player->col));
-            if(cur <= OPP_LURK_DIST) {
+            if(cur <= lurkDist) {
                 // Announce the lurk ONCE per life (guardState bit 4 -- bits 1/2 belong to
                 // the SKITTISH/FRENZY latches; opportunists are plain AK_NONE monsters).
                 if(!(m.guardState & 4)
@@ -1283,7 +1323,7 @@ static Cell nextCellUnfiltered(const Monster& m, const Dungeon& d) {
                     debugLogEvent("OPPORTUNIST %s lurks at range %d",
                                   cleanName(m.name).c_str(), cur);
                 }
-                if(cur == OPP_LURK_DIST) {
+                if(cur == lurkDist) {
                     return d.map[m.row][m.col]; // the watching distance: hold here
                 }
                 // Too close: open the gap back to the lurk ring.
@@ -1302,7 +1342,7 @@ static Cell nextCellUnfiltered(const Monster& m, const Dungeon& d) {
                 // Cornered: nowhere to give ground -- it turns and fights (fall through).
             }
             // Farther than the ring: the ordinary hunt below closes it to the ring one
-            // step at a time (the cur == OPP_LURK_DIST hold above stops it there).
+            // step at a time (the cur == lurkDist hold above stops it there).
         }
     }
     if(m.traits & ERRATIC && generateValue(0, 1)) {

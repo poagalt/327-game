@@ -535,13 +535,18 @@ static const ItemDef ITEMS[] = {
     // b361 (owner): the DEFENSE die goes the same way -- protection is the phantom ring of
     // protection's job. The band itself now carries only the 8 dodge and the veil; the
     // "three rings at once" line below finally describes the phantoms, not the band.
+    // b836 (owner round-81): putting it on SWALLOWS every other ring, worn or packed, and half
+    // of what they carried feeds the phantoms -- a shadow buff (bindOneRing). The text says the
+    // swallowing, never the payment.
     { "The One Ring ", Ring, COLOR_YELLOW, 10, true,
       "0", "0", "8", "0", "0", "0", "0", "2005..2500",
       "One Ring to rule them all, One Ring to find them, One Ring to bring them\n"
       "all and in the darkness bind them.\n"
       "\n"
       "To wear it is to wear three rings at once: protection, speed, and damage\n"
-      "bound into a single weightless band. And it has kept its oldest trick ('a'):\n"
+      "bound into a single weightless band. It suffers no other ring beside it --\n"
+      "every band you wear or carry is drawn into its darkness the moment it is\n"
+      "put on. And it has kept its oldest trick ('a'):\n"
       "slip half into the wraith-world, unseen -- though never unfelt -- while the\n"
       "world runs ash-gray and the Ring drinks a drop of you every turn. Strike,\n"
       "and whatever watched the blow land will hunt the empty air you stand in." },

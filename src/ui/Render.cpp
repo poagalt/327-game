@@ -655,7 +655,7 @@ static char entityGlyph(const Monster* ent, int r, int c) {
 // holds without asking about its hardness. So the wall-burster was drawn as a plain 'w' sitting
 // in the stone, several paces before it burst. `invisible` is the field that says do not draw
 // this; one test, every body, and the sight predicates (playerSeesMonster) already agreed.
-static bool entityHidden(const Dungeon& d, const Monster* ent) {
+bool entityHidden(const Dungeon& d, const Monster* ent) { // b840: shared (Render.hpp)
     if(d.fullMapLit) { return false; }
     return ent->invisible || mkHeldOffstage(d, ent);
 }
@@ -1797,6 +1797,7 @@ void drawDungeon(const Dungeon& dungeon, int fog) {
     for(int mi = 0; mi < dungeon.numMons && !anyFoeVisible; mi++) {
         const Monster& fm = dungeon.monsters[mi];
         if(fm.dead || fm.friendly || fm.disguised || fm.artifactKind == AK_DUMMY) { continue; }
+        if(entityHidden(dungeon, &fm)) { continue; } // b840: a buried haunt is not a foe in sight
         anyFoeVisible = dungeon.player->visible[fm.row][fm.col].hardness == LIT_HARDNESS;
     }
     for (int i = 0; i < ROWS; i++) {

@@ -469,8 +469,14 @@ Monster *selectTarget(Dungeon &d, const char *prompt, char confirmKey, bool rang
             continue; // a mimic lying as bait reads as an item, not a target
         if (m.friendly)
             continue; // Partner Pikachu is not a target (batch 107)
-        if (m.isBoss && m.invisible)
-            continue; // a phased-out invisible boss can't be targeted
+        // b840 (owner round-81 #7: "'inspect monster' lets player see invisible seam haunts"):
+        // this read `m.isBoss && m.invisible` -- the exact test b826 found letting the map draw
+        // the buried Seam Haunt as a 'w' in the stone (rayCasting lights the wall face it hides
+        // behind). b826 fixed the map and left this sibling, so 'l' listed it, named it and opened
+        // its panel, and 'r' could aim at it. The map's own test now: what the map does not draw,
+        // the picker cannot find (a phased-out boss and an off-stage Meta Knight included).
+        if (entityHidden(d, &m))
+            continue;
         if (inSmokeCloud(d, m.row, m.col))
             continue; // hidden inside the player's own smoke cloud -- unseen, untargetable
         if (!(d.fullMapLit || d.player->visible[m.row][m.col].hardness == LIT_HARDNESS))
@@ -1066,11 +1072,18 @@ void staggerMonster(Monster *m, int turns, const char *source)
 // dodge and rolls flat damage), asked it nowhere at all. One predicate now, so a new attack path
 // can only be right or obviously wrong. The three roads: the hidden dagger's forced opener, the
 // reaper's shroud, and an unaware body under a masked or airborne striker.
-bool playerSneakOn(const PC &pc, const Monster *m)
+// b835 (owner round-81 #2: "attacks still do sneakstrike crit when reaper's shroud is active
+// against witch-king shades and witch-king himself even though they should be 'seeing through the
+// shroud'"): b676 let the Witch-King and his thralls keep their fix through the shroud, and it
+// said so on screen, but this road never asked. A body that SEES you is not ambushed by the cloth
+// that failed to hide you -- the shroud's road is closed on it, and it fights you as it would
+// without the shroud. (Striking still breaks the veil: applyMaskSneak clears it for any blow.)
+bool playerSneakOn(const Dungeon &d, const Monster *m)
 {
-    if (!m) { return false; }
+    if (!m || !d.player) { return false; }
+    const PC &pc = *d.player;
     return g_forceSneakBlow
-        || pc.reaperTurns > 0 // b564 (#27): a blow struck from the reaper's shroud can't be slipped
+        || (pc.reaperTurns > 0 && !monsterPiercesShroud(*m, d)) // b564 (#27): the shroud's ambush
         || ((playerMaskInvisible(pc) || pc.flying > 0) && !m->aware);
 }
 
@@ -1078,8 +1091,9 @@ bool playerSneakOn(const PC &pc, const Monster *m)
 // protection is GONE -- the owner called it a relic of an earlier development stage. A dodge
 // buys the foe nothing toward the next swing; accuracy vs evasion is the whole contest.)
 // extraDodge carries situational penalties (airborne aim).
-bool rollMonsterDodge(Monster *m, const PC &pc, int extraDodge, bool meleeSwing, bool ranged)
+bool rollMonsterDodge(Monster *m, const Dungeon &d, int extraDodge, bool meleeSwing, bool ranged)
 {
+    const PC &pc = *d.player;
     if (m->pinned)
     { // a mimic caught mid-pounce by the player's inspection: the readied blow can't miss
         return false;
@@ -1109,7 +1123,7 @@ bool rollMonsterDodge(Monster *m, const PC &pc, int extraDodge, bool meleeSwing,
     // before this roll and consumed later by applyMaskSneak). The TELEPATH is the one
     // exception -- it reads the intent, not the arc: it rolls as ever, and a successful
     // slip is named below so the miss doesn't read as a bug.
-    bool sneak = playerSneakOn(pc, m); // b811: the one predicate, shared with the thrown disc
+    bool sneak = playerSneakOn(d, m); // b811: the one predicate, shared with the thrown disc
     if (sneak && !(m->traits & TELEPATHY))
     {
         return false;
@@ -1413,6 +1427,44 @@ bool pokemonStands(const Dungeon &d, int kind)
 bool garyUntouchable(const Monster &m)
 {
     return m.artifactKind == AK_GARY && !m.dead && m.guardState < 3;
+}
+
+// b839 (owner round-81 #6: "make the gary 'undamagable' callout text fire after indirect damage
+// like stormcaller longbow chain damage -- right now it appears to tell the user that they did
+// chain damage when they really didn't"). The champion's blanket lived at the TOP of
+// applyPlayerAttackMods, so every road that does not pass through there walked straight past
+// it: the stormcaller's arc printed "lightning arcs 14 into Gary!" and took the HP (GARY_BEATEN_HP
+// resets it when his phase ends -- which is why it looked like nothing happened -- and a big
+// enough arc could have KILLED him mid-phase), and the Cap disc, Pikachu's discharge, the gloves'
+// against-the-ropes rider, the Wicked beam and the super-evil soup did the same. Leo's off-stage
+// immunity sat beside it on the same one road. ONE question now, asked by every road: true =
+// this body takes nothing. `tell` is for the player's own ACTIONS (the callout, once per player
+// action however many roads touch him); a PASSIVE tick that fires every action (the beam, the
+// soup) skips him silently, the convention mines, spikes and the glaive halo already follow.
+static int g_glanceToldTurn = -1;
+bool championGlances(Dungeon *d, Monster *m, int dmg, const char *what, bool tell)
+{
+    bool gary = garyUntouchable(*m);
+    if (!gary && !leoUntouchable(*d, *m))
+    {
+        return false;
+    }
+    if (tell && g_glanceToldTurn != d->totalPlayerTurns)
+    {
+        g_glanceToldTurn = d->totalPlayerTurns;
+        sameTurnGate();
+        if (gary)
+        {
+            setMessageColor(COLOR_YELLOW, "it glances off the Champion as if he weren't quite there -- beat his Pokemon first!");
+        }
+        else
+        {
+            setMessageColor(COLOR_YELLOW, "Leo won't trade a blow off his stage -- step into the arena to fight him!");
+        }
+    }
+    debugLogEvent("GUARD %s shrugged off %d from %s (%s)", cleanName(m->name).c_str(), dmg, what,
+                  gary ? "untouchable" : "off-stage, untouchable");
+    return true;
 }
 
 // b449 (owner round-34): MkLeo is untouchable until the player takes his stage -- no chipping him
@@ -2641,7 +2693,7 @@ void airborneStrikeBelow(Dungeon *d, Monster *target)
 {
     PC *pc = d->player;
     g_playerActionKind = ACT_MELEE; // a downward strike is arm-work, hit or miss
-    if (rollMonsterDodge(target, *pc, LEVITATION_ACCURACY_DROP))
+    if (rollMonsterDodge(target, *d, LEVITATION_ACCURACY_DROP))
     {
         playSound(SFX_DODGE);
         sameTurnGate();
@@ -2742,7 +2794,7 @@ int ruthlessPierceCell(Dungeon *d, int r, int c, StrikeLedger &seen, int *slain,
     Monster *m = (Monster *)e;
     if (m->dead || m->friendly || seen.has(m)) { return 0; } // partner ducks; no body cut twice
     seen.add(m);
-    if (guardianAirborne(*m) || rollMonsterDodge(m, *d->player)) { return 0; } // slipped the follow-through
+    if (guardianAirborne(*m) || rollMonsterDodge(m, *d)) { return 0; } // slipped the follow-through
     bool preSneak = g_maskSneakHit; // the bonus reach must not re-arm the sneak callout the primary owns
     int dmg = applyPlayerAttackMods(d, m, max(1, calculateDamageToMonster(*d->player, false) * RUTHLESS_PIERCE_PCT / 100));
     g_maskSneakHit = preSneak;
@@ -3572,11 +3624,15 @@ bool playerHasFleetStep() { return g_fleetStep; } // b516: sidebar readout (Turn
 int applyMaskSneak(Dungeon *d, Monster *target, int dmg)
 {
     g_sneakBlow = false;
+    // b835: THE predicate, asked before anything below consumes what it reads (the forced
+    // opener, the shroud). Its shroud road is closed on a body that sees through the cloth.
+    bool sneak = playerSneakOn(*d, target);
     bool forced = g_forceSneakBlow;
     g_forceSneakBlow = false;
     // b564 (owner round-45 #27): a blow struck while the reaper's shroud hides you is a
     // sneakstrike -- same bonus/callout -- and STRIKING breaks the shroud (reaperTurns cleared
     // here, before applyPlayerAttackMods' kill block can RE-grant it on a fresh kill).
+    // b835: it breaks on ANY blow, a Nazgul's included -- only the ambush is withheld there.
     bool reaperStrike = d->player->reaperTurns > 0;
     // b731 (owner round-63 #8): if this blow turns out to be a KILL, the window it just broke is
     // owed back on top of the fresh grant rather than thrown away. The clear has to happen HERE
@@ -3588,7 +3644,7 @@ int applyMaskSneak(Dungeon *d, Monster *target, int dmg)
     if (reaperStrike) { d->player->reaperTurns = 0; }
     // b323 (owner): a strike from the SKY on a foe that never knew you were up there is a
     // sneakstrike too -- same bonus, same callout (an unaware target under a flier).
-    if (forced || reaperStrike || ((playerMaskInvisible(*d->player) || d->player->flying > 0) && !target->aware))
+    if (sneak)
     {
         // b326 (owner): the ronin shade PARRIES the first masked sneakstrike -- twin blades
         // read the air itself. The whole blow turns aside, it snaps aware, and the
@@ -3611,7 +3667,7 @@ int applyMaskSneak(Dungeon *d, Monster *target, int dmg)
         // SOURCE -- the four roads here look identical on screen and answer to different bugs.
         debugLogEvent("SNEAK %s on %s -> %d dmg",
                       forced ? "forced (opener/pin)"
-                             : reaperStrike ? "reaper's shroud"
+                             : (reaperStrike && !monsterPiercesShroud(*target, *d)) ? "reaper's shroud"
                              : d->player->flying > 0 ? "from above" : "unseen (mask)",
                       cleanName(target->name).c_str(), dmg);
         g_maskSneakHit = true; // remember so the caller can announce the sneakstrike once
@@ -3912,20 +3968,11 @@ int applyPlayerAttackMods(Dungeon *d, Monster *target, int dmg, int extraCritPct
     // Gary the champion (batch 114): the blanket net for EVERY player damage path that
     // routes through here (melee, shots, off-hand, sweeps, cleaves) -- nothing touches
     // him while his Pokemon stand. Checked first so no side effect fires on the whiff.
-    if (garyUntouchable(*target))
-    {
-        sameTurnGate();
-        setMessageColor(COLOR_YELLOW, "it glances off the Champion as if he weren't quite there -- beat his Pokemon first!");
-        debugLogEvent("GUARD Gary shrugged off %d (untouchable)", dmg);
-        return 0;
-    }
     // b449 (owner round-34): Leo won't be chipped from the doorway -- he's untouchable until the
     // player steps onto his stage. (Off-stage he stands and watches; see calculateNextCell.)
-    if (leoUntouchable(*d, *target))
+    // b839: both through championGlances, the one question every OTHER damage road asks too.
+    if (championGlances(d, target, dmg, ranged ? "a shot" : "a blow", true))
     {
-        sameTurnGate();
-        setMessageColor(COLOR_YELLOW, "Leo won't trade a blow off his stage -- step into the arena to fight him!");
-        debugLogEvent("GUARD Leo shrugged off %d (off-stage, untouchable)", dmg);
         return 0;
     }
     // b373: the crimson war-cloak pays on foes that already KNOW the wearer -- read the
@@ -4542,11 +4589,26 @@ int applyPlayerAttackMods(Dungeon *d, Monster *target, int dmg, int extraCritPct
         d->player->reaperTurns = REAPER_INVIS_TURNS + carry;
         // b676: every fix is lost at once -- except the Witch-King's. He is a spirit himself and
         // an ethereal cloak is his own country; the minds he holds keep their fix through him.
+        // b835: unless THIS is the blow that kills him -- he is not dead yet here (HP is still
+        // pre-blow), but every thread he holds is about to be cut, so nothing pierces this grant.
+        bool wkFalls = target->artifactKind == AK_ONE_RING;
         bool nazgul = false;
         for (int i = 0; i < d->numMons; i++)
         {
-            if (monsterPiercesShroud(d->monsters[i], *d)) { nazgul = true; continue; }
+            if (monsterSeesInvisible(d->monsters[i])) { continue; } // b838: Mewtwo keeps his -- no Nazgul
+            if (!wkFalls && monsterPiercesShroud(d->monsters[i], *d)) { nazgul = true; continue; }
             d->monsters[i].aware = false;
+        }
+        // b835 (owner round-81 #1: "'the witch king sees through your shroud' fires even if the
+        // player hasn't seen the witch king of angmar yet on the dungeon floor"): the line NAMES
+        // him, so it is his introduction if it comes first. It waits for the sighting banner
+        // (guardHintShown -- announceGuardianNow latches it the first time he is in the light).
+        // The pierce itself does not wait: an unmet Witch-King still sees through the cloth.
+        bool wkMet = false;
+        for (int i = 0; i < d->numMons && !wkMet; i++)
+        {
+            const Monster &wk = d->monsters[i];
+            wkMet = !wk.dead && wk.artifactKind == AK_ONE_RING && wk.guardHintShown;
         }
         playSound(SFX_DODGE);
         sameTurnGate();
@@ -4557,11 +4619,15 @@ int applyPlayerAttackMods(Dungeon *d, Monster *target, int dmg, int extraCritPct
             setMessageColor(COLOR_MAGENTA, "the kill melts you into the reaper's shroud -- unseen.");
         debugLogEvent("REAPER kill -> invisible %d actions (grant %d + carried %d)",
                       d->player->reaperTurns, REAPER_INVIS_TURNS, carry);
-        if (nazgul)
+        if (nazgul && wkMet)
         { // its own beat: the one time in the run the shroud does not save you
             setMessageDramatic(COLOR_RED,
                                "The Witch-King sees straight through your ethereal cloak! His shades are aware!");
             debugLogEvent("REAPER shroud PIERCED -- the Witch-King and his thralls keep their fix");
+        }
+        else if (nazgul)
+        {
+            debugLogEvent("REAPER shroud PIERCED unannounced -- the Witch-King has not been sighted yet");
         }
     }
     // b684 (owner round-56 #11): the shroud and the Ring together. A KILL taken while the One
@@ -4577,6 +4643,10 @@ int applyPlayerAttackMods(Dungeon *d, Monster *target, int dmg, int extraCritPct
         d->player->deepVeilTurn = d->totalPlayerTurns;
         for (int i = 0; i < d->numMons; i++)
         { // every pin, including the ones this very strike was about to place
+            if (monsterSeesInvisible(d->monsters[i]))
+            {
+                continue; // b838: the deep layer is still a veil, and Mewtwo sees through veils
+            }
             d->monsters[i].aware = false;
             d->monsters[i].knowsVeiled = false;
         }
@@ -4621,6 +4691,15 @@ int applyPlayerAttackMods(Dungeon *d, Monster *target, int dmg, int extraCritPct
                     if (sd < pickDist) { pickDist = sd; pick = sm; }
                 }
             if (!pick) { break; } // the charge finds nothing more to jump to
+            // b839: an untouchable Champion (or off-stage Leo) takes nothing -- the callout says
+            // so instead of "lightning arcs N into Gary!". He is "not quite there", so the charge
+            // passes on through him to the next body rather than dying in him.
+            if (championGlances(d, pick, arcDmg, "the stormbow's arc", true))
+            {
+                struckList[struckN++] = pick;
+                src = pick;
+                continue;
+            }
             pick->HP -= arcDmg;
             flagDamageFlash(pick);
             pick->aware = true;
@@ -4900,6 +4979,11 @@ void maybeGloveKnockback(Dungeon *d, Monster *target, int dmgLanded)
     if (!playerHasEquipped(*d->player, "Mike Tyson's Gloves"))
         return;
     if (target->dead || target->artifactKind == AK_DUMMY)
+        return;
+    // b839: no rider on an untouchable body -- the ropes bonus floored at 1 and printed "lands
+    // flush for 1 bonus damage" on a Champion the blow itself had just glanced off. Silent: the
+    // blow that called this already told the player.
+    if (championGlances(d, target, 0, "the gloves' rider", false))
         return;
     int dr = (target->row > d->player->row) - (target->row < d->player->row);
     int dc = (target->col > d->player->col) - (target->col < d->player->col);
@@ -5784,7 +5868,7 @@ void resolveVorpalCleave(Dungeon *d, int ctr, int ctc)
                 continue;
             }
             bool trueStrike = monsterIsEthereal(*defender); // b321: no dodge roll for a ghost
-            if (!trueStrike && rollMonsterDodge(defender, *d->player))
+            if (!trueStrike && rollMonsterDodge(defender, *d))
             {
                 dodged++;
                 continue;
@@ -6210,6 +6294,7 @@ void pikaChugDischarge(Dungeon *d, Monster *pika)
         Monster &m = d->monsters[i];
         if (m.dead || m.friendly || m.artifactKind == AK_DUMMY) { continue; }
         if (max(abs(m.row - cr), abs(m.col - cc0)) > CHUG_DISCHARGE_RADIUS) { continue; }
+        if (championGlances(d, &m, CHUG_DISCHARGE_DMG, "Pikachu's discharge", true)) { continue; } // b839
         m.HP -= CHUG_DISCHARGE_DMG;
         flagDamageFlash(&m);
         m.aware = true;
@@ -6436,8 +6521,8 @@ bool archerTryShoot(Dungeon *d, Monster *mon, int playerTurn, int powerPct)
         return false; // b566 (#34): a netted archer can't draw -- the cords bind its arms entirely
     if (pc->flying > 0 && !mon->knowsFlier && !monsterIsBloon(*mon))
         return false; // b323: only an archer that KNOWS the flier draws a bead on it
-    if (pc->ringVeil && !mon->knowsVeiled)
-        return false; // b324: no archer looses at a presence it cannot place (the Ring's veil)
+    if (pc->ringVeil && !monsterPlacesVeiled(*mon))
+        return false; // b324: no archer looses at a presence it cannot place (the Ring's veil; b838)
     int dist = max(abs(mon->row - pc->row), abs(mon->col - pc->col));
     // The elven deadeye out-ranges every ordinary archer: its bow reaches as far as its
     // (player-matched) eyes do. Everything else keeps the standard ARCHER_RANGE.
@@ -8056,36 +8141,153 @@ int potTakeServing(PC *pc)
 }
 
 
-// Sauron's curse: equipping the One Ring conjures one of every other kind of ring onto the
-// player's free ring slots (filling out the four-ring set) and locks ALL ring slots on -- none
-// of them can ever be unequipped again (see the 't' handler's oneRingBound guard).
+// Sauron's curse: equipping the One Ring conjures the three PHANTOM rings -- speed, damage,
+// protection -- onto the other three ring fingers and locks ALL ring slots on -- none of them
+// can ever be unequipped again (see the 't' handler's oneRingBound guard).
+// b836 (owner round-81 #3: "I had a ring of protection and speed on when I acquired the one ring,
+// then when I equipped the one ring I now have two rings of speed and one ring of damage and the
+// ring of protection in my inventory"): the phantoms only ever filled whatever fingers were FREE,
+// in a fixed order, so a worn ring kept its finger and pushed the last phantom off the hand, and
+// the ring the band had just displaced sat in the pack. The owner's rule instead: "the one ring
+// consumes all rings in the player's inventory and currently equipped, and adds half their stats
+// to the phantom rings' stats as a shadow buff." Every other ring, worn or packed, is swallowed
+// FIRST, so the three phantoms always land whole; half of what the swallowed rings carried pours
+// into the phantom that owns that axis (damage + accuracy -> the damage ring, defense + dodge ->
+// protection, the stride + both arms' pace -> speed). A SHADOW buff: the swallowing is said, what
+// it paid is not (b734) -- the debug log keeps the figures.
 void bindOneRing(Dungeon *d)
 {
     PC *pc = d->player;
     if (pc->oneRingBound)
+    {
         return;
+    }
     pc->oneRingBound = true;
+    // What the swallowed rings carried, summed with base and spread kept apart and halved ONCE at
+    // the end, so two small rings do not each lose their odd point to rounding.
+    int dmgB = 0, dmgS = 0, accB = 0, accS = 0, evaB = 0, evaS = 0, defB = 0, defS = 0;
+    int moveB = 0, armsB = 0; // SPEED and the speed ring's SPECIAL are flat stats (b622)
+    std::vector<std::string> eaten;
+    auto swallow = [&](const Item &r)
+    {
+        dmgB += r.damage.get_base();   dmgS += r.damage.get_spread();
+        accB += r.accuracy.get_base(); accS += r.accuracy.get_spread();
+        evaB += r.evasion.get_base();  evaS += r.evasion.get_spread();
+        defB += r.defense.get_base();  defS += r.defense.get_spread();
+        moveB += r.speed.get_base();
+        // SPECIAL is each item's own knob (the vigor ring's tick interval, ...); only the ring of
+        // speed's is a stat -- both arms' pace, read by name in recomputePlayerSpeed.
+        if (cleanName(r.name) == "Ring of speed")
+        {
+            armsB += r.special.get_base();
+        }
+        eaten.push_back(cleanName(r.name));
+    };
+    bool bandKept = false;
+    for (int rs = RING_SLOT_FIRST; rs <= RING_SLOT_LAST; rs++)
+    {
+        Item &worn = pc->equipment[rs];
+        if (worn.type == NONE)
+        {
+            continue;
+        }
+        if (!bandKept && cleanName(worn.name) == "The One Ring")
+        {
+            bandKept = true; // the band itself stays on its finger
+            continue;
+        }
+        swallow(worn);
+        worn = Item();
+    }
+    for (int i = 0; i < pc->itemCt; i++)
+    {
+        if (pc->inventory[i].type == Ring)
+        {
+            swallow(pc->inventory[i]);
+        }
+    }
+    for (int i = pc->itemCt - 1; i >= 0; i--) // backwards: removal shifts the rows after it
+    {
+        if (pc->inventory[i].type == Ring)
+        {
+            removeInventoryItem(pc, i);
+        }
+    }
+    auto addHalf = [](StatRange &s, int base, int spread)
+    {
+        s.set_base(s.get_base() + base / 2);
+        s.set_spread(s.get_spread() + spread / 2);
+    };
     static const char *rings[] = {"Ring of speed", "Ring of damage", "Ring of protection"};
     for (int k = 0; k < 3; k++)
     {
         int slot = -1;
         for (int rs = RING_SLOT_FIRST; rs <= RING_SLOT_LAST; rs++)
+        {
             if (pc->equipment[rs].type == NONE)
             {
                 slot = rs;
                 break;
             }
+        }
         if (slot < 0)
-            break; // every ring finger already taken
+        {
+            break; // cannot happen now that every other ring is gone -- kept as the guard it was
+        }
         for (size_t i = 0; i < d->errorCheck.size(); i++)
+        {
             if (cleanName(d->errorCheck.at(i).name) == rings[k])
             {
                 pc->equipment[slot] = d->errorCheck.at(i);
                 break;
             }
+        }
+        Item &ph = pc->equipment[slot];
+        if (ph.type == NONE)
+        {
+            continue;
+        }
+        if (k == 0)
+        {
+            ph.speed.set_base(ph.speed.get_base() + moveB / 2);
+            ph.special.set_base(ph.special.get_base() + armsB / 2);
+        }
+        else if (k == 1)
+        {
+            addHalf(ph.damage, dmgB, dmgS);
+            addHalf(ph.accuracy, accB, accS);
+        }
+        else
+        {
+            addHalf(ph.defense, defB, defS);
+            addHalf(ph.evasion, evaB, evaS);
+        }
     }
     recomputePlayerSpeed(pc);
-    setMessageColor(COLOR_YELLOW, "The One Ring blazes! Phantom rings coil onto your every finger -- and refuse to come off. You are bound.");
+    if (eaten.empty())
+    {
+        setMessageColor(COLOR_YELLOW, "The One Ring blazes! Phantom rings coil onto your every finger -- and refuse to come off. You are bound.");
+    }
+    else
+    {
+        // ONE line, not two: the shop relays only the last message an equip leaves behind, and
+        // "You are bound" is the part that must not be lost.
+        std::string list;
+        for (size_t i = 0; i < eaten.size(); i++)
+        {
+            if (i > 0)
+            {
+                list += (i + 1 == eaten.size()) ? " and " : ", ";
+            }
+            list += eaten[i];
+        }
+        bool one = eaten.size() == 1;
+        setMessageColor(COLOR_YELLOW, "The One Ring blazes! Your %s %s and %s drawn into it -- and phantom rings coil onto your every finger, refusing to come off. You are bound.",
+                        list.c_str(), one ? "blackens" : "blacken", one ? "is" : "are");
+    }
+    debugLogEvent("ONE RING bound: swallowed %d ring(s) -> shadow dmg +%d..%d acc +%d..%d eva +%d..%d def +%d..%d move +%d arms +%d",
+                  (int) eaten.size(), dmgB / 2, dmgB / 2 + dmgS / 2, accB / 2, accB / 2 + accS / 2,
+                  evaB / 2, evaB / 2 + evaS / 2, defB / 2, defB / 2 + defS / 2, moveB / 2, armsB / 2);
     playSound(SFX_EQUIP);
 }
 
@@ -8542,7 +8744,12 @@ bool equipFromPack(Dungeon *d, int packIdx, bool redraw)
     // two-handed equip instead diffs the whole loadout AFTER both hands settle,
     // so the stowed off-hand item's stats show up in the preview too.
     Item oldItem = d->player->equipment[slot];
-    std::string delta = twoHandSwap ? "" : equipStatDelta(d->player, slot, oldItem, toEquip);
+    // b836: the equip that BINDS the One Ring shows no delta -- bindOneRing is about to swallow
+    // every other ring and lay the phantoms, so "band vs the ring it displaced" would be a lie
+    // (it read "Def -22" as the phantom ring of protection went on), and the true net figure
+    // would print the swallowed rings' shadow buff.
+    bool bindsRing = cleanName(toEquip.name) == "The One Ring" && !d->player->oneRingBound;
+    std::string delta = (twoHandSwap || bindsRing) ? "" : equipStatDelta(d->player, slot, oldItem, toEquip);
     if (oldItem.type != NONE)
     {
         d->player->inventory[d->player->itemCt] = oldItem;
@@ -9162,7 +9369,8 @@ void tickEvilFields(Dungeon *d)
                 exit(0);
             }
         }
-        else if (e && !((Monster *)e)->dead && !((Monster *)e)->friendly)
+        else if (e && !((Monster *)e)->dead && !((Monster *)e)->friendly
+                 && !championGlances(d, (Monster *)e, EVIL_FIELD_DMG, "the evil soup", false)) // b839: silent tick
         {
             Monster *m = (Monster *)e;
             m->HP -= EVIL_FIELD_DMG;

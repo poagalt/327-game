@@ -36,7 +36,8 @@ typedef struct Room Room;
                                   // now -- the first smash BENDS the frame (warning line), the
                                   // next one rips it down (PC::guardWeakened; fresh brace resets).
                                   // Titan-class: slow, high HP, hard-hitting (+ the boss by isBoss)
-#define OPPORTUNIST 0b1000000000000000 // batch 179 (owner spec): lurks just out of reach (~3 tiles),
+#define OPPORTUNIST 0b1000000000000000 // batch 179 (owner spec): lurks just out of reach (b837: one
+                                  // tile past the player's melee reach if INTELLIGENT, else 3),
                                   // commits only when the player is ENGAGED with another monster,
                                   // bloodied, or has wounded it; cornered, it turns and fights
 #define LOANED_INT  0b10000000000000000  // b274: INTELLIGENCE on loan for the MkLeo match --
